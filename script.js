@@ -274,8 +274,8 @@ async function loadRoute() {
                 </div>
             </div>
             <p style="margin:6px 0 0; font-size:13px; color:#475569;">
-                ${stop.arrival_time ? `Arr: ${new Date(stop.arrival_time).toLocaleString()} | ` : ""}
-                ${stop.departure_time ? `Dep: ${new Date(stop.departure_time).toLocaleString()} | ` : ""}
+                ${stop.arrival_time ? `Arr: ${stop.arrival_time.replace("T", " ").slice(0, 16)} | ` : ""}
+                ${stop.departure_time ? `Dep: ${stop.departure_time.replace("T", " ").slice(0, 16)} | ` : ""}
                 ${stop.duration_notes ? `Stay: ${stop.duration_notes} | ` : ""}
                 ${stop.notes ? `Notes: ${stop.notes}` : ""}
             </p>
