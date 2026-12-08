@@ -1,0 +1,189 @@
+ <!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TripSplit — Collaborative Group Trip Planner</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <header class="app-header">
+        <h1>TripSplit 💸</h1>
+        <p>Plan multi-stop routes. Collaborate mid-trip. Settle fairly.</p>
+    </header>
+
+    <div class="hero">
+        <h2>Every stop. Every expense. One fair split.</h2>
+        <p>Create trips, manage multi-stop routes with travel modes, handle late joiners &amp; early leavers, and get an instant end-of-trip settlement.</p>
+    </div>
+
+    <!-- 1. CREATE TRIP -->
+    <section class="app-section">
+        <h2>1. Create a New Trip</h2>
+        <form id="tripForm">
+            <input id="tripName" type="text" placeholder="Trip name (e.g. Rajasthan Trip)" required>
+            <input id="creatorName" type="text" placeholder="Your name (Trip Admin)" required>
+            <input id="origin" type="text" placeholder="Starting city (Origin)" required>
+            <input id="destination" type="text" placeholder="Final destination" required>
+
+            <label for="startDate">Start date</label>
+            <input id="startDate" type="date" required>
+
+            <label for="endDate">End date</label>
+            <input id="endDate" type="date" required>
+
+            <input id="currency" type="text" value="INR" required>
+            <button type="submit">Create Trip</button>
+        </form>
+        <div id="message"></div>
+    </section>
+
+    <hr>
+
+    <!-- 2. JOIN TRIP -->
+    <section class="app-section">
+        <h2>2. Join an Existing Trip</h2>
+        <form id="joinForm">
+            <input id="joinCode" type="text" placeholder="Enter 6-character join code" required>
+            <input id="memberName" type="text" placeholder="Your name" required>
+            <label for="memberJoinDate">Join Date (for mid-trip joiners)</label>
+            <input id="memberJoinDate" type="date" required>
+            <button type="submit">Join Trip</button>
+        </form>
+        <p id="joinMessage"></p>
+    </section>
+
+    <hr>
+
+    <!-- 3. TRIP MEMBERS & EARLY LEAVE -->
+    <section class="app-section">
+        <h2>3. Trip Members &amp; Mid-Trip Status</h2>
+        <input id="memberTripCode" type="text" placeholder="Enter trip join code">
+        <button type="button" id="loadMembersBtn">View / Manage Members</button>
+        <ul id="membersList"></ul>
+    </section>
+
+    <hr>
+
+    <!-- 4. MULTI-STOP ROUTE PLANNER -->
+    <section class="app-section">
+        <h2>4. Multi-Stop Route Planner</h2>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+            <input id="routeTripCode" type="text" placeholder="Enter trip join code">
+            <button type="button" id="loadRouteBtn">Load Route</button>
+        </div>
+
+        <form id="stopForm">
+            <input id="stopLocation" type="text" placeholder="Stop city / place (e.g. Ajmer)" required>
+            <label for="stopMode">Travel mode to this stop:</label>
+            <select id="stopMode" required>
+                <option value="train">🚆 Train</option>
+                <option value="car/cab">🚕 Car / Cab</option>
+                <option value="bus">🚌 Bus</option>
+                <option value="flight">✈️ Flight</option>
+                <option value="bike/two-wheeler">🏍️ Bike / Two-Wheeler</option>
+                <option value="walking">🚶 Walking</option>
+            </select>
+            <label for="stopArrival">Planned Arrival</label>
+            <input id="stopArrival" type="datetime-local">
+            <label for="stopDeparture">Planned Departure</label>
+            <input id="stopDeparture" type="datetime-local">
+            <input id="stopDuration" type="text" placeholder="Duration of stay (e.g. 2 days / 4 hrs)">
+            <input id="stopPosition" type="number" min="1" placeholder="Insert at position # (leave blank for end)">
+            <input id="stopNotes" type="text" placeholder="Notes (places to visit, hotel, food)">
+            <button type="submit">Add Stop to Route</button>
+        </form>
+        <p id="routeMessage"></p>
+        <div id="routeList"></div>
+    </section>
+
+    <hr>
+
+    <!-- 5. ADD & SPLIT EXPENSE -->
+    <section class="app-section">
+        <h2>5. Add &amp; Split an Expense</h2>
+        <form id="splitForm">
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <input id="splitTripCode" type="text" placeholder="Trip join code" required>
+                <button type="button" id="loadSplitMembersBtn">Load Members</button>
+            </div>
+
+            <input id="splitExpenseTitle" type="text" placeholder="Expense title (e.g. Jaipur Hotel, Dinner)" required>
+            <input id="splitAmount" type="number" placeholder="Total amount in ₹" min="0.01" step="0.01" required>
+
+            <select id="splitCategory" required>
+                <option value="">Select category</option>
+                <option value="stay">Stay</option>
+                <option value="food">Food</option>
+                <option value="transport">Transport</option>
+                <option value="activities">Activities</option>
+                <option value="shopping">Shopping</option>
+                <option value="other">Other</option>
+            </select>
+
+            <label for="splitDate">Expense Date (auto-filters late joiners &amp; early leavers)</label>
+            <input id="splitDate" type="date" required>
+
+            <label for="splitPayer">Who paid?</label>
+            <select id="splitPayer" required>
+                <option value="">Load members first...</option>
+            </select>
+
+            <label for="splitType">Split Type</label>
+            <select id="splitType">
+                <option value="equal">Equal Split (among selected)</option>
+                <option value="exact">Exact Amounts per Person</option>
+            </select>
+
+            <div id="splitMembers"></div>
+
+            <button type="submit">Save &amp; Split Expense</button>
+        </form>
+        <p id="splitMessage"></p>
+    </section>
+
+    <hr>
+
+    <!-- 6. EXPENSE HISTORY -->
+    <section class="app-section">
+        <h2>6. Expense History</h2>
+        <input id="historyTripCode" type="text" placeholder="Enter trip join code">
+        <button type="button" id="loadExpensesBtn">View Expenses</button>
+        <ul id="expensesList"></ul>
+    </section>
+
+    <hr>
+
+    <!-- 7. LIVE BALANCES -->
+    <section class="app-section">
+        <h2>7. Live Running Balances</h2>
+        <input id="balanceTripCode" type="text" placeholder="Enter trip join code">
+        <button type="button" id="loadBalancesBtn">Calculate Live Balances</button>
+        <div id="balancesList"></div>
+    </section>
+
+    <hr>
+
+    <!-- 8. END-OF-TRIP ANALYSIS & SETTLEMENT -->
+    <section class="app-section">
+        <h2>8. End-of-Trip Analysis &amp; Minimal Settlement</h2>
+        <p>Close the trip or view complete cost breakdown, charts, and simplified payments.</p>
+        <input type="text" id="settlementTripCode" placeholder="Enter trip join code">
+        <button type="button" id="loadSettlementBtn">Generate Report &amp; Settlement</button>
+        <button type="button" id="closeTripBtn" style="background:#dc2626;">Close Trip</button>
+
+        <div id="analyticsSummary"></div>
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:20px; margin:20px 0;">
+            <div><canvas id="categoryChart"></canvas></div>
+            <div><canvas id="dayChart"></canvas></div>
+        </div>
+        <div id="settlementList">
+            <p>Your settlement details will appear here.</p>
+        </div>
+    </section>
+
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="script.js"></script>
+</body>
+</html>
