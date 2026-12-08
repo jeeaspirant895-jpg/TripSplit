@@ -2,7 +2,7 @@
 const SUPABASE_KEY = "sb_publishable_WJoWZqpkySBjVlbBiSWIdQ_I6ZtAxdl";
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-const todayStr = new Date().toISOString().split("T")[0];
+const todayStr = new Date().toLocaleDateString("en-CA");
 if (document.getElementById("memberJoinDate")) document.getElementById("memberJoinDate").value = todayStr;
 if (document.getElementById("splitDate")) document.getElementById("splitDate").value = todayStr;
 
@@ -15,102 +15,146 @@ function syncTripCode(code) {
         });
 }
 
-// 1. CREATE TRIP (with Auto-Admin & Initial Route)
+// 1. CREATE TRIP (with Auto-Admin, Date Validation & Initial Route)
 document.getElementById("tripForm").addEventListener("submit", async function(event) {
     event.preventDefault();
+
+    const submitBtn = this.querySelector('button[type="submit"]');
+    const message = document.getElementById("message");
 
     const joinCode = Math.random().toString(36).substring(2, 8).toUpperCase();
     const creatorName = document.getElementById("creatorName").value.trim();
     const origin = document.getElementById("origin").value.trim();
     const destination = document.getElementById("destination").value.trim();
     const startDate = document.getElementById("startDate").value;
+    const endDate = document.getElementById("endDate").value;
+
+    if (endDate < startDate) {
+        message.textContent = "End date cannot be earlier than start date.";
+        return;
+    }
 
     const trip = {
         name: document.getElementById("tripName").value.trim(),
         origin: origin,
         destination: destination,
         start_date: startDate,
-        end_date: document.getElementById("endDate").value,
+        end_date: endDate,
         currency: document.getElementById("currency").value.trim() || "INR",
         join_code: joinCode
     };
 
-    const message = document.getElementById("message");
+    submitBtn.disabled = true;
     message.textContent = "Creating trip...";
 
-    const { data, error } = await db.from("trips").insert([trip]).select();
+    try {
+        const { data, error } = await db.from("trips").insert([trip]).select();
 
-    if (error) {
-        message.textContent = "Error: " + error.message;
-        return;
+        if (error) {
+            message.textContent = "Error: " + error.message;
+            return;
+        }
+
+        const createdTrip = data[0];
+
+        const { error: memberError } = await db.from("members").insert([{
+            trip_id: createdTrip.id,
+            name: creatorName,
+            role: "admin",
+            joined_at: startDate
+        }]);
+
+        if (memberError) {
+            message.textContent = "Trip created, but error adding admin: " + memberError.message;
+            return;
+        }
+
+        await db.from("route_stops").insert([
+            { trip_id: createdTrip.id, stop_order: 1, location_name: origin, travel_mode: "origin", notes: "Starting point" },
+            { trip_id: createdTrip.id, stop_order: 2, location_name: destination, travel_mode: "train", notes: "Final destination" }
+        ]);
+
+        syncTripCode(createdTrip.join_code);
+
+        message.innerHTML = `
+            <h3>Trip created successfully! 🎉</h3>
+            <p>Trip: <strong>${createdTrip.name}</strong> (${origin} → ${destination})</p>
+            <p>Admin: <strong>${creatorName}</strong></p>
+            <p>Join Code: <strong>${createdTrip.join_code}</strong></p>
+        `;
+        this.reset();
+    } finally {
+        submitBtn.disabled = false;
     }
-
-    const createdTrip = data[0];
-
-    const { error: memberError } = await db.from("members").insert([{
-        trip_id: createdTrip.id,
-        name: creatorName,
-        role: "admin",
-        joined_at: startDate
-    }]);
-
-    if (memberError) {
-        message.textContent = "Trip created, but error adding admin: " + memberError.message;
-        return;
-    }
-
-    await db.from("route_stops").insert([
-        { trip_id: createdTrip.id, stop_order: 1, location_name: origin, travel_mode: "origin", notes: "Starting point" },
-        { trip_id: createdTrip.id, stop_order: 2, location_name: destination, travel_mode: "train", notes: "Final destination" }
-    ]);
-
-    syncTripCode(createdTrip.join_code);
-
-    message.innerHTML = `
-        <h3>Trip created successfully! 🎉</h3>
-        <p>Trip: <strong>${createdTrip.name}</strong> (${origin} → ${destination})</p>
-        <p>Admin: <strong>${creatorName}</strong></p>
-        <p>Join Code: <strong>${createdTrip.join_code}</strong></p>
-    `;
-    document.getElementById("tripForm").reset();
 });
 
-// 2. JOIN TRIP (Records Join Date)
+// 2. JOIN TRIP (Duplicate-Name Guard, Trip Window Date Clamp & Double-Submit Lock)
 document.getElementById("joinForm").addEventListener("submit", async function(event) {
     event.preventDefault();
 
+    const submitBtn = this.querySelector('button[type="submit"]');
     const code = document.getElementById("joinCode").value.trim().toUpperCase();
     const memberName = document.getElementById("memberName").value.trim();
     const joinDate = document.getElementById("memberJoinDate").value || todayStr;
     const joinMessage = document.getElementById("joinMessage");
 
+    submitBtn.disabled = true;
     joinMessage.textContent = "Searching for trip...";
 
-    const { data: trip, error: tripError } = await db
-        .from("trips")
-        .select("id, name, is_closed")
-        .eq("join_code", code)
-        .maybeSingle();
+    try {
+        const { data: trip, error: tripError } = await db
+            .from("trips")
+            .select("id, name, start_date, end_date, is_closed")
+            .eq("join_code", code)
+            .maybeSingle();
 
-    if (tripError || !trip) {
-        joinMessage.textContent = "Trip not found. Check your join code.";
-        return;
-    }
+        if (tripError || !trip) {
+            joinMessage.textContent = "Trip not found. Check your join code.";
+            return;
+        }
 
-    const { error: memberError } = await db.from("members").insert([{
-        trip_id: trip.id,
-        name: memberName,
-        role: "member",
-        joined_at: joinDate
-    }]);
+        if (trip.is_closed) {
+            joinMessage.textContent = "This trip is already closed.";
+            return;
+        }
 
-    if (memberError) {
-        joinMessage.textContent = "Error joining: " + memberError.message;
-    } else {
-        syncTripCode(code);
-        joinMessage.textContent = `${memberName} joined "${trip.name}" (Active from ${joinDate})!`;
-        document.getElementById("joinForm").reset();
-        document.getElementById("memberJoinDate").value = todayStr;
+        const tripStart = trip.start_date ? trip.start_date.split("T")[0] : null;
+        const tripEnd = trip.end_date ? trip.end_date.split("T")[0] : null;
+
+        if ((tripStart && joinDate < tripStart) || (tripEnd && joinDate > tripEnd)) {
+            joinMessage.textContent = `Join date must be between ${tripStart} and ${tripEnd}.`;
+            return;
+        }
+
+        const { data: existingMember } = await db
+            .from("members")
+            .select("id")
+            .eq("trip_id", trip.id)
+            .ilike("name", memberName)
+            .maybeSingle();
+
+        if (existingMember) {
+            joinMessage.textContent = `"${memberName}" is already a member of this trip!`;
+            return;
+        }
+
+        const { error: memberError } = await db.from("members").insert([{
+            trip_id: trip.id,
+            name: memberName,
+            role: "member",
+            joined_at: joinDate
+        }]);
+
+        if (memberError) {
+            joinMessage.textContent = "Error joining: " + memberError.message;
+        } else {
+            syncTripCode(code);
+            joinMessage.textContent = `${memberName} joined "${trip.name}" (Active from ${joinDate})!`;
+            this.reset();
+            document.getElementById("memberJoinDate").value = todayStr;
+        }
+    } finally {
+        submitBtn.disabled = false;
     }
 });
 
@@ -153,7 +197,7 @@ async function loadMembers() {
 
         li.innerHTML = `
             <strong>${member.name}</strong> [${member.role.toUpperCase()}] — ${statusText}
-            ${!member.left_at ? `<button type="button" onclick="markMemberLeft('${member.id}')" style="margin-left:8px; padding:4px 8px; font-size:12px; background:#f59e0b;">Mark as Left</button>` : ""}
+            ${!member.left_at ? `<button type="button" onclick="markMemberLeft('${member.id}', '${joinedDateStr}')" style="margin-left:8px; padding:4px 8px; font-size:12px; background:#f59e0b;">Mark as Left</button>` : ""}
         `;
         membersList.appendChild(li);
     });
@@ -161,9 +205,14 @@ async function loadMembers() {
 
 document.getElementById("loadMembersBtn").addEventListener("click", loadMembers);
 
-window.markMemberLeft = async function(memberId) {
+window.markMemberLeft = async function(memberId, joinedDateStr) {
     const leaveDate = prompt("Enter leave date (YYYY-MM-DD):", todayStr);
     if (!leaveDate) return;
+
+    if (joinedDateStr && joinedDateStr !== "Start" && leaveDate < joinedDateStr) {
+        alert(`Leave date cannot be earlier than join date (${joinedDateStr}).`);
+        return;
+    }
 
     const { error } = await db
         .from("members")
@@ -239,6 +288,7 @@ document.getElementById("loadRouteBtn").addEventListener("click", loadRoute);
 
 document.getElementById("stopForm").addEventListener("submit", async function(event) {
     event.preventDefault();
+    const submitBtn = this.querySelector('button[type="submit"]');
     const code = document.getElementById("routeTripCode").value.trim().toUpperCase();
     const routeMessage = document.getElementById("routeMessage");
 
@@ -247,48 +297,54 @@ document.getElementById("stopForm").addEventListener("submit", async function(ev
         return;
     }
 
-    const { data: trip } = await db.from("trips").select("id").eq("join_code", code).maybeSingle();
-    if (!trip) {
-        routeMessage.textContent = "Trip not found.";
-        return;
-    }
+    submitBtn.disabled = true;
 
-    const { data: existingStops } = await db
-        .from("route_stops")
-        .select("id, stop_order")
-        .eq("trip_id", trip.id)
-        .order("stop_order", { ascending: true });
-
-    const stops = existingStops || [];
-    const posInput = parseInt(document.getElementById("stopPosition").value, 10);
-    const targetOrder = (!isNaN(posInput) && posInput >= 1 && posInput <= stops.length + 1)
-        ? posInput
-        : stops.length + 1;
-
-    for (const s of stops) {
-        if (s.stop_order >= targetOrder) {
-            await db.from("route_stops").update({ stop_order: s.stop_order + 1 }).eq("id", s.id);
+    try {
+        const { data: trip } = await db.from("trips").select("id").eq("join_code", code).maybeSingle();
+        if (!trip) {
+            routeMessage.textContent = "Trip not found.";
+            return;
         }
-    }
 
-    const newStop = {
-        trip_id: trip.id,
-        stop_order: targetOrder,
-        location_name: document.getElementById("stopLocation").value.trim(),
-        travel_mode: document.getElementById("stopMode").value,
-        arrival_time: document.getElementById("stopArrival").value || null,
-        departure_time: document.getElementById("stopDeparture").value || null,
-        duration_notes: document.getElementById("stopDuration").value.trim(),
-        notes: document.getElementById("stopNotes").value.trim()
-    };
+        const { data: existingStops } = await db
+            .from("route_stops")
+            .select("id, stop_order")
+            .eq("trip_id", trip.id)
+            .order("stop_order", { ascending: true });
 
-    const { error } = await db.from("route_stops").insert([newStop]);
-    if (error) {
-        routeMessage.textContent = "Error adding stop: " + error.message;
-    } else {
-        routeMessage.textContent = "Stop added!";
-        document.getElementById("stopForm").reset();
-        loadRoute();
+        const stops = existingStops || [];
+        const posInput = parseInt(document.getElementById("stopPosition").value, 10);
+        const targetOrder = (!isNaN(posInput) && posInput >= 1 && posInput <= stops.length + 1)
+            ? posInput
+            : stops.length + 1;
+
+        for (const s of stops) {
+            if (s.stop_order >= targetOrder) {
+                await db.from("route_stops").update({ stop_order: s.stop_order + 1 }).eq("id", s.id);
+            }
+        }
+
+        const newStop = {
+            trip_id: trip.id,
+            stop_order: targetOrder,
+            location_name: document.getElementById("stopLocation").value.trim(),
+            travel_mode: document.getElementById("stopMode").value,
+            arrival_time: document.getElementById("stopArrival").value || null,
+            departure_time: document.getElementById("stopDeparture").value || null,
+            duration_notes: document.getElementById("stopDuration").value.trim(),
+            notes: document.getElementById("stopNotes").value.trim()
+        };
+
+        const { error } = await db.from("route_stops").insert([newStop]);
+        if (error) {
+            routeMessage.textContent = "Error adding stop: " + error.message;
+        } else {
+            routeMessage.textContent = "Stop added!";
+            this.reset();
+            loadRoute();
+        }
+    } finally {
+        submitBtn.disabled = false;
     }
 });
 
@@ -332,8 +388,10 @@ window.deleteStop = async function(tripId, stopId) {
     loadRoute();
 };
 
-// 5. ADD & SPLIT EXPENSE (Equal, Exact, Late-Joiner Filter)
+// 5. ADD & SPLIT EXPENSE (Equal, Exact, Late-Joiner Filter & Double-Submit Lock)
 let loadedTripMembers = [];
+let loadedSplitTripCode = "";
+
 async function renderSplitParticipants() {
     const splitMembers = document.getElementById("splitMembers");
     const expenseDate = document.getElementById("splitDate").value || todayStr;
@@ -368,6 +426,7 @@ async function renderSplitParticipants() {
         splitMembers.appendChild(row);
     });
 }
+
 document.getElementById("loadSplitMembersBtn").addEventListener("click", async function() {
     const code = document.getElementById("splitTripCode").value.trim().toUpperCase();
     const splitMembers = document.getElementById("splitMembers");
@@ -390,6 +449,7 @@ document.getElementById("loadSplitMembersBtn").addEventListener("click", async f
     }
 
     loadedTripMembers = members;
+    loadedSplitTripCode = code;
 
     const payerSelect = document.getElementById("splitPayer");
     payerSelect.innerHTML = '<option value="">Select payer</option>';
@@ -409,6 +469,7 @@ document.getElementById("splitType").addEventListener("change", renderSplitParti
 document.getElementById("splitForm").addEventListener("submit", async function(event) {
     event.preventDefault();
 
+    const submitBtn = this.querySelector('button[type="submit"]');
     const code = document.getElementById("splitTripCode").value.trim().toUpperCase();
     const title = document.getElementById("splitExpenseTitle").value.trim();
     const amount = Number(document.getElementById("splitAmount").value);
@@ -417,6 +478,11 @@ document.getElementById("splitForm").addEventListener("submit", async function(e
     const payerId = document.getElementById("splitPayer").value;
     const splitType = document.getElementById("splitType").value;
     const message = document.getElementById("splitMessage");
+
+    if (loadedSplitTripCode && code !== loadedSplitTripCode) {
+        message.textContent = "Trip code changed — click 'Load Members' first.";
+        return;
+    }
 
     const selectedMembers = Array.from(document.querySelectorAll(".splitParticipant:checked"))
         .map(cb => cb.value);
@@ -456,48 +522,53 @@ document.getElementById("splitForm").addEventListener("submit", async function(e
         }
     }
 
+    submitBtn.disabled = true;
     message.textContent = "Saving expense...";
 
-    const { data: trip } = await db.from("trips").select("id, is_closed").eq("join_code", code).maybeSingle();
-    if (!trip) {
-        message.textContent = "Trip not found.";
-        return;
+    try {
+        const { data: trip } = await db.from("trips").select("id, is_closed").eq("join_code", code).maybeSingle();
+        if (!trip) {
+            message.textContent = "Trip not found.";
+            return;
+        }
+        if (trip.is_closed) {
+            message.textContent = "This trip is already closed.";
+            return;
+        }
+
+        const { data: expense, error: expenseError } = await db
+            .from("expenses")
+            .insert([{
+                trip_id: trip.id,
+                title: title,
+                amount_paise: totalPaise,
+                category: category,
+                expense_date: expenseDate,
+                paid_by_member_id: payerId,
+                split_type: splitType
+            }])
+            .select()
+            .single();
+
+        if (expenseError || !expense) {
+            message.textContent = "Error saving expense: " + (expenseError ? expenseError.message : "Unknown");
+            return;
+        }
+
+        const rowsWithExpenseId = splitRows.map(r => ({ ...r, expense_id: expense.id }));
+        const { error: splitError } = await db.from("expense_splits").insert(rowsWithExpenseId);
+
+        if (splitError) {
+            message.textContent = "Error saving splits: " + splitError.message;
+            return;
+        }
+
+        message.textContent = `Saved "${title}" (₹${amount.toFixed(2)}) split among ${selectedMembers.length} member(s)!`;
+        document.getElementById("splitExpenseTitle").value = "";
+        document.getElementById("splitAmount").value = "";
+    } finally {
+        submitBtn.disabled = false;
     }
-    if (trip.is_closed) {
-        message.textContent = "This trip is already closed.";
-        return;
-    }
-
-    const { data: expense, error: expenseError } = await db
-        .from("expenses")
-        .insert([{
-            trip_id: trip.id,
-            title: title,
-            amount_paise: totalPaise,
-            category: category,
-            expense_date: expenseDate,
-            paid_by_member_id: payerId,
-            split_type: splitType
-        }])
-        .select()
-        .single();
-
-    if (expenseError || !expense) {
-        message.textContent = "Error saving expense: " + (expenseError ? expenseError.message : "Unknown");
-        return;
-    }
-
-    const rowsWithExpenseId = splitRows.map(r => ({ ...r, expense_id: expense.id }));
-    const { error: splitError } = await db.from("expense_splits").insert(rowsWithExpenseId);
-
-    if (splitError) {
-        message.textContent = "Error saving splits: " + splitError.message;
-        return;
-    }
-
-    message.textContent = `Saved "${title}" (₹${amount.toFixed(2)}) split among ${selectedMembers.length} member(s)!`;
-    document.getElementById("splitExpenseTitle").value = "";
-    document.getElementById("splitAmount").value = "";
 });
 
 // 6. EXPENSE HISTORY
