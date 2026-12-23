@@ -1,4 +1,4 @@
- const SUPABASE_URL = "https://wjqftennwuikjaubmnkq.supabase.co";
+const SUPABASE_URL = "https://wjqftennwuikjaubmnkq.supabase.co";
 const SUPABASE_KEY = "sb_publishable_WJoWZqpkySBjVlbBiSWIdQ_I6ZtAxdl";
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -15,7 +15,19 @@ function syncTripCode(code) {
         });
 }
 
-// 1. CREATE TRIP (with Auto-Admin, Date Validation & Initial Route)
+window.copyJoinCode = function(code, btn) {
+    navigator.clipboard.writeText(code).then(() => {
+        const originalText = btn.textContent;
+        btn.textContent = "Copied! ✅";
+        setTimeout(() => {
+            btn.textContent = originalText;
+        }, 2000);
+    }).catch(() => {
+        alert("Could not copy automatically. Code: " + code);
+    });
+};
+
+// 1. CREATE TRIP (with Auto-Admin, Date Validation, Initial Route & Copy Code)
 document.getElementById("tripForm").addEventListener("submit", async function(event) {
     event.preventDefault();
 
@@ -80,7 +92,10 @@ document.getElementById("tripForm").addEventListener("submit", async function(ev
             <h3>Trip created successfully! 🎉</h3>
             <p>Trip: <strong>${createdTrip.name}</strong> (${origin} → ${destination})</p>
             <p>Admin: <strong>${creatorName}</strong></p>
-            <p>Join Code: <strong>${createdTrip.join_code}</strong></p>
+            <p>
+                Join Code: <strong>${createdTrip.join_code}</strong>
+                <button type="button" onclick="copyJoinCode('${createdTrip.join_code}', this)" style="margin-left:8px; padding:4px 10px; font-size:12px; background:#16a34a; color:#fff; border:none; border-radius:4px; cursor:pointer;">📋 Copy Code</button>
+            </p>
         `;
         this.reset();
     } finally {
@@ -158,7 +173,7 @@ document.getElementById("joinForm").addEventListener("submit", async function(ev
     }
 });
 
-// 3. VIEW MEMBERS & MARK AS LEFT EARLY
+// 3. VIEW MEMBERS, EDIT TRIP DATES, COPY CODE & MARK AS LEFT EARLY
 async function loadMembers() {
     const code = document.getElementById("memberTripCode").value.trim().toUpperCase();
     const membersList = document.getElementById("membersList");
@@ -166,7 +181,12 @@ async function loadMembers() {
 
     membersList.innerHTML = "<li>Loading members...</li>";
 
-    const { data: trip, error: tripError } = await db.from("trips").select("id").eq("join_code", code).maybeSingle();
+    const { data: trip, error: tripError } = await db
+        .from("trips")
+        .select("id, name, start_date, end_date")
+        .eq("join_code", code)
+        .maybeSingle();
+
     if (tripError || !trip) {
         membersList.innerHTML = "<li>Trip not found.</li>";
         return;
@@ -182,12 +202,22 @@ async function loadMembers() {
         return;
     }
 
+    const startStr = trip.start_date ? trip.start_date.split("T")[0] : "";
+    const endStr = trip.end_date ? trip.end_date.split("T")[0] : "";
+
+    membersList.innerHTML = `
+        <li style="list-style:none; background:#eff6ff; border:1px solid #bfdbfe; padding:10px; border-radius:8px; margin-bottom:10px;">
+            <strong>${trip.name}</strong> (${code}) — Dates: <strong>${startStr}</strong> to <strong>${endStr}</strong>
+            <button type="button" onclick="copyJoinCode('${code}', this)" style="margin-left:10px; padding:4px 10px; font-size:12px; background:#16a34a; color:#fff; border:none; border-radius:4px; cursor:pointer;">📋 Copy Code</button>
+            <button type="button" onclick="editTripDates('${trip.id}', '${startStr}', '${endStr}')" style="margin-left:6px; padding:4px 10px; font-size:12px; background:#2563eb; color:#fff; border:none; border-radius:4px; cursor:pointer;">Edit Trip Dates</button>
+        </li>
+    `;
+
     if (!members || members.length === 0) {
-        membersList.innerHTML = "<li>No members found.</li>";
+        membersList.innerHTML += "<li>No members found.</li>";
         return;
     }
 
-    membersList.innerHTML = "";
     members.forEach(member => {
         const li = document.createElement("li");
         const joinedDateStr = member.joined_at ? member.joined_at.split("T")[0] : "Start";
@@ -204,6 +234,38 @@ async function loadMembers() {
 }
 
 document.getElementById("loadMembersBtn").addEventListener("click", loadMembers);
+
+window.editTripDates = async function(tripId, currentStart, currentEnd) {
+    const newStart = prompt("Enter new trip START date (YYYY-MM-DD):", currentStart || todayStr);
+    if (newStart === null) return;
+
+    const newEnd = prompt("Enter new trip END date (YYYY-MM-DD):", currentEnd || todayStr);
+    if (newEnd === null) return;
+
+    const cleanStart = newStart.trim();
+    const cleanEnd = newEnd.trim();
+
+    if (!cleanStart || !cleanEnd) {
+        alert("Both start date and end date are required.");
+        return;
+    }
+
+    if (cleanEnd < cleanStart) {
+        alert(`End date (${cleanEnd}) cannot be earlier than start date (${cleanStart}).`);
+        return;
+    }
+
+    const { error } = await db
+        .from("trips")
+        .update({ start_date: cleanStart, end_date: cleanEnd })
+        .eq("id", tripId);
+
+    if (error) {
+        alert("Error updating trip dates: " + error.message);
+    } else {
+        loadMembers();
+    }
+};
 
 window.markMemberLeft = async function(memberId, joinedDateStr) {
     const leaveDate = prompt("Enter leave date (YYYY-MM-DD):", todayStr);
